@@ -8,3 +8,11 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+# Generated packaging inputs and upstream checkout
+/bundle.lock.json
+/upstream/
+
+# Python test/resolver bytecode
+__pycache__/
+*.py[cod]

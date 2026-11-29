@@ -2,48 +2,40 @@
 
 [![Release OpenCodex image](https://github.com/SatoriVoid/opencodex-image/actions/workflows/release.yml/badge.svg)](https://github.com/SatoriVoid/opencodex-image/actions/workflows/release.yml)
 
-English · [Русский](README.ru.md)
+[English](README.en.md) · Русский
 
-Ready-to-run, multi-architecture [OpenCodex](https://github.com/lidge-jun/opencodex) images for GitHub Container Registry:
+Готовые multi-architecture образы [OpenCodex](https://github.com/lidge-jun/opencodex) в GitHub Container Registry:
 
 ```text
 ghcr.io/satorivoid/opencodex
 ```
 
-Supports `linux/amd64` and `linux/arm64`.
+Поддерживаются `linux/amd64` и `linux/arm64`.
 
-This is a packaging image, not an unchanged upstream image: each release builds the exact OpenCodex Git tag/commit with its upstream Dockerfile, then appends a small verified runtime layer. It bundles the official **Codex CLI** and **Claude Code** executables so OpenCodex can launch its Codex app-server integration and has a tested Claude Code runtime available.
+Образ собирается из официального `Dockerfile` OpenCodex на точном коммите тега. Дополнительный слой устанавливает официальные **Codex CLI** и **Claude Code**. Codex используется для интеграции с `codex app-server`. Для работы с учётной записью каждого поставщика нужна отдельная авторизация.
 
-## Bundled runtimes
+При запуске сборки CI выбирает актуальный стабильный релиз Codex CLI и версию из официального канала `latest` Claude Code. Для обеих архитектур CI фиксирует версии, URL и SHA-256 в `bundle.lock.json`. Сборка проверяет контрольные суммы и версии исполняемых файлов. Клиенты обновляются вместе с образом.
 
-| Runtime | Pinned version | Why it is present | It does not do |
-| --- | --- | --- | --- |
-| OpenCodex | matches image tag | Hub/dashboard service | Supply an OpenAI or Anthropic account. |
-| Codex CLI | `0.167.1` | Provides `codex` and `codex app-server` for the dashboard integration. | Authenticate or make requests until its user config is authorized. |
-| Claude Code | `2.1.322` | Provides the CLI needed for future OpenCodex/Claude Code use. | Authenticate, configure a provider, or make Claude available without authorization. |
-
-The two client artifacts are fetched from their official release locations for each target architecture and verified against pinned SHA-256 values during the image build. No API key, OAuth token, or user credentials are included in the image. Codex is Apache-2.0; Claude Code remains subject to Anthropic's applicable terms.
-
-OpenCodex, Codex, and Claude Code keep separate homes because their state and credentials are not interchangeable:
+OpenCodex, Codex и Claude Code хранят настройки и учётные данные в отдельных каталогах:
 
 - `/home/bun/.opencodex`
 - `/home/bun/.codex`
 - `/home/bun/.claude`
 
-## Quick start with Docker Compose
+## Быстрый старт с Docker Compose
 
-Docker and the Docker Compose plugin are required.
+Нужны Docker и плагин Docker Compose.
 
-### 1. Clone the repository
+### 1. Клонируй репозиторий
 
 ```bash
 git clone https://github.com/SatoriVoid/opencodex-image.git
 cd opencodex-image
 ```
 
-The included [`compose.yaml`](compose.yaml) is ready to run. It uses `ghcr.io/satorivoid/opencodex:latest`, hardened non-root hub runtime settings, and host-visible bind mounts below `./data`.
+[`compose.yaml`](compose.yaml) уже готов к запуску: `ghcr.io/satorivoid/opencodex:latest`, hardened non-root hub и видимые на хосте bind mounts в `./data`.
 
-### 2. Create persistent directories and an API token
+### 2. Создай директории состояния и API token
 
 ```bash
 mkdir -p data/opencodex data/codex data/claude secrets
@@ -53,15 +45,15 @@ openssl rand -hex 32 > secrets/opencodex_api_token
 chmod 600 secrets/opencodex_api_token
 ```
 
-### 3. Prepare the bind-mounted state
+### 3. Подготовь bind-mounted состояние
 
 ```bash
 docker compose up init --abort-on-container-exit
 ```
 
-The short-lived `init` service seeds OpenCodex configuration and fixes ownership for the non-root runtime. It makes fresh bind mounts work with rootless Docker without host `sudo`.
+Короткоживущий `init` создаёт конфигурацию OpenCodex и выставляет владельца для non-root runtime. Благодаря этому свежие bind mounts работают с rootless Docker без `sudo` на хосте.
 
-### 4. Initialize the OpenCodex API token
+### 4. Инициализируй API token OpenCodex
 
 ```bash
 docker compose run --rm --no-deps -T hub \
@@ -69,9 +61,9 @@ docker compose run --rm --no-deps -T hub \
   < secrets/opencodex_api_token
 ```
 
-The token is stored under `data/opencodex`. Keep `secrets/opencodex_api_token`: authenticated clients need it. Both paths are excluded from Git.
+Token сохраняется в `data/opencodex`. Сохрани `secrets/opencodex_api_token`: он нужен аутентифицированным клиентам. Оба пути исключены из Git.
 
-### 5. Start and check the hub
+### 5. Запусти и проверь hub
 
 ```bash
 docker compose up -d hub
@@ -79,7 +71,7 @@ curl --fail --silent http://127.0.0.1:10100/healthz
 curl --fail --silent http://127.0.0.1:10100/readyz
 ```
 
-### 6. Check bundled runtimes as the service user
+### 6. Проверь встроенные runtime от service user
 
 ```bash
 docker compose exec hub codex --version
@@ -87,11 +79,11 @@ docker compose exec hub codex app-server --help
 docker compose exec hub claude --version
 ```
 
-These checks prove the executables are available; they do not authenticate either vendor account.
+Команды показывают версии клиентов и справку `codex app-server` без обращения к API поставщиков.
 
-## Configuration
+## Конфигурация
 
-`compose.yaml` works without `.env`. Create `.env` only to override ports or state paths:
+`compose.yaml` запускается без `.env`. Создавай `.env`, только чтобы изменить порт или пути к состоянию:
 
 ```dotenv
 OPENCODEX_BIND_ADDRESS=127.0.0.1
@@ -101,27 +93,26 @@ CODEX_STATE_DIR=./data/codex
 CLAUDE_STATE_DIR=./data/claude
 ```
 
-| Variable | Default | Purpose |
+| Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
-| `OPENCODEX_BIND_ADDRESS` | `127.0.0.1` | Host address that publishes OpenCodex. |
-| `OPENCODEX_PORT` | `10100` | Published host port. |
-| `OPENCODEX_STATE_DIR` | `./data/opencodex` | OpenCodex configuration, API token, and state. |
-| `CODEX_STATE_DIR` | `./data/codex` | Codex configuration and authorized client state. |
-| `CLAUDE_STATE_DIR` | `./data/claude` | Claude Code configuration and authorized client state. |
+| `OPENCODEX_BIND_ADDRESS` | `127.0.0.1` | Адрес хоста, публикующий OpenCodex. |
+| `OPENCODEX_PORT` | `10100` | Порт хоста. |
+| `OPENCODEX_STATE_DIR` | `./data/opencodex` | Конфигурация OpenCodex, API token и состояние. |
+| `CODEX_STATE_DIR` | `./data/codex` | Конфигурация Codex и авторизованное состояние клиента. |
+| `CLAUDE_STATE_DIR` | `./data/claude` | Конфигурация Claude Code и авторизованное состояние клиента. |
 
-Keep the default loopback binding unless you intentionally deploy an authenticated TLS/private-network frontend. Do not publish the hub management port `10101`.
+Оставь loopback binding по умолчанию, если только намеренно не разворачиваешь аутентифицированный TLS/private-network frontend. Не публикуй management port `10101`.
 
-## Image tags and provenance
+## Теги и откат
 
-| Reference | Purpose |
+| Ссылка | Назначение |
 | --- | --- |
-| `:2.100.2` | Exact OpenCodex release packaged with the pinned clients above. |
-| `:2.100` | Latest patch image in an OpenCodex minor series. |
-| `:2` | Latest image in an OpenCodex major series. |
-| `:latest` | Latest published stable image; used by `compose.yaml`. |
-| `@sha256:…` | Immutable deployment reference. |
+| `:2.100.11` | Скользящий тег обновляется, пока эта версия OpenCodex актуальна, в том числе при изменении только встроенных клиентов. |
+| `:2.100`, `:2`, `:latest` | Скользящие теги для минорной версии, мажорной версии и актуальной проверенной сборки соответственно. Compose использует `:latest`. |
+| `:<версия>-build-<ID>` | Уникальный тег сборки, указанный в соответствующем релизе GitHub. |
+| `@sha256:…` | Неизменяемая ссылка на точный образ. |
 
-Each publication records the packaging repository/source revision, upstream OpenCodex commit, and bundled-client versions in OCI labels. It also includes an SBOM, BuildKit provenance, and a GitHub provenance attestation.
+Для отката укажите один и тот же уникальный тег или digest в поле `image` обоих сервисов, `init` и `hub`. Релиз GitHub содержит `bundle.lock.json` и digest образа. Манифест также доступен в образе по пути `/usr/local/share/opencodex/bundle.lock.json`. Образы публикуются с SBOM и данными о происхождении сборки.
 
 ```bash
 gh attestation verify \
@@ -129,8 +120,10 @@ gh attestation verify \
   -R SatoriVoid/opencodex-image
 ```
 
-## Upstream and licensing
+[Сборка и выпуск образов (на английском)](docs/release.md)
+
+## Исходные проекты и лицензии
 
 - OpenCodex: [source](https://github.com/lidge-jun/opencodex) — MIT
 - Codex CLI: [source and releases](https://github.com/openai/codex) — Apache-2.0
-- Claude Code: [installation documentation](https://code.claude.com/docs/en/getting-started) — use subject to Anthropic terms
+- Claude Code: [installation documentation](https://code.claude.com/docs/en/getting-started) — использование на условиях Anthropic

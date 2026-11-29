@@ -32,7 +32,7 @@ services:
       - "${CLAUDE_STATE_DIR:-./data/claude}:/home/bun/.claude"
 
   hub:
-    # Moving tag: follows the newest published stable OpenCodex release.
+    # Moving tag for the most recently published bundle.
     image: ghcr.io/satorivoid/opencodex:latest
     pull_policy: always
     init: true

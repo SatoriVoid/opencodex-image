@@ -2,9 +2,7 @@
 set -eu
 
 image=${1:?usage: verify-packaged-image.sh IMAGE}
-
-# Explicitly run as the image's service account: a successful root invocation
-# would not prove dashboard runtime support in the hardened hub container.
-docker run --rm --user bun "$image" codex --version
-docker run --rm --user bun "$image" codex app-server --help >/dev/null
-docker run --rm --user bun "$image" claude --version
+docker run --rm --user bun --network none \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
+  --security-opt no-new-privileges:true --cap-drop ALL \
+  "$image" bun /usr/local/share/opencodex/check-client-versions.js

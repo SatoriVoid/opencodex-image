@@ -22,27 +22,35 @@ docker volume create "$claude_volume" >/dev/null
 # exist on PATH when a diagnostic is run as root.
 ./scripts/verify-packaged-image.sh "$image"
 
+run_hardened() {
+  docker run --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
+    --security-opt no-new-privileges:true --cap-drop ALL \
+    -v "$ocx_volume:/home/bun/.opencodex" \
+    -v "$codex_volume:/home/bun/.codex" \
+    -v "$claude_volume:/home/bun/.claude" \
+    "$@"
+}
+
 # The upstream image initializes the owner-only API token in its state volume.
 printf '%s\n' "$token" \
-  | docker run --rm -i \
-      -v "$ocx_volume:/home/bun/.opencodex" \
-      "$image" bun run docker/bootstrap-token.ts
+  | run_hardened --rm -i --network none "$image" bun run docker/bootstrap-token.ts
 
-docker run -d --name "$name" \
-  -v "$ocx_volume:/home/bun/.opencodex" \
-  -v "$codex_volume:/home/bun/.codex" \
-  -v "$claude_volume:/home/bun/.claude" \
-  -p 127.0.0.1::10100 \
-  "$image" >/dev/null
+run_hardened -d --init --name "$name" -p 127.0.0.1::10100 "$image" >/dev/null
 
 port=$(docker port "$name" 10100/tcp | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p')
 [ -n "$port" ] || { echo "Cannot determine smoke-test port" >&2; exit 1; }
 
 attempt=0
 while [ "$attempt" -lt 45 ]; do
-  if curl --fail --silent "http://127.0.0.1:${port}/healthz" >/dev/null \
-    && curl --fail --silent "http://127.0.0.1:${port}/readyz" >/dev/null; then
-    echo "Smoke test passed"
+  if curl --max-time 5 --fail --silent "http://127.0.0.1:${port}/healthz" >/dev/null \
+    && curl --max-time 5 --fail --silent "http://127.0.0.1:${port}/readyz" >/dev/null; then
+    status=$(curl --max-time 5 --silent --show-error --output /dev/null --write-out '%{http_code}' \
+      "http://127.0.0.1:${port}/v1/models")
+    if [ "$status" != "401" ]; then
+      echo "Expected HTTP 401 for unauthenticated /v1/models, got $status" >&2
+      exit 1
+    fi
+    echo "Smoke test passed (health and readiness OK, unauthenticated model discovery denied)"
     exit 0
   fi
   attempt=$((attempt + 1))
