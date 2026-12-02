@@ -109,11 +109,10 @@ def main():
     }
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        image_tag = f"{version}-build-{build_id(manifest)}"
         with open(output, "a", encoding="utf-8") as stream:
             print(f"manifest={canonical(manifest)}", file=stream)
-            print(f"image_tag={image_tag}", file=stream)
-            print(f"release_tag=v{image_tag}", file=stream)
+            print(f"image_tag={version}", file=stream)
+            print(f"release_tag=v{version}", file=stream)
     else:
         print(canonical(manifest))
 

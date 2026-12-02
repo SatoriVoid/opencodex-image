@@ -1,5 +1,8 @@
 import copy
 import json
+import os
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import unittest
@@ -55,6 +58,24 @@ class BundleTests(unittest.TestCase):
                 "url": f"{CLAUDE}/4.5.6/{platform}/claude",
                 "sha256": checksum * 64,
             })
+
+    def test_public_names_do_not_change_when_clients_or_packaging_do(self):
+        clients = bundle.resolve_clients(RESPONSES.__getitem__)
+        changed = copy.deepcopy(clients)
+        changed["codex"]["version"] = "1.2.4"
+        identities = set()
+        for packaging, resolved in (("2" * 40, clients), ("3" * 40, clients), ("2" * 40, changed)):
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "outputs"
+                with (patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
+                      patch.object(sys, "argv", ["bundle.py", "2.100.12", "1" * 40, packaging]),
+                      patch.object(bundle, "resolve_clients", return_value=resolved)):
+                    bundle.main()
+                fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(fields["image_tag"], "2.100.12")
+                self.assertEqual(fields["release_tag"], "v2.100.12")
+                identities.add(bundle.build_id(json.loads(fields["manifest"])))
+        self.assertEqual(len(identities), 3)
 
     def test_identity_tracks_all_locked_inputs_and_ignores_key_order(self):
         manifest = {"upstream": {"version": "2.100.11", "commit": "1" * 40},

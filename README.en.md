@@ -107,12 +107,11 @@ Keep the default loopback binding unless you intentionally deploy an authenticat
 
 | Reference | Purpose |
 | --- | --- |
-| `:2.100.11` | Moving alias updated while this OpenCodex version is current, including client-only updates. |
+| `:2.100.12` | Moving version tag. It also updates for client-only and packaging changes. |
 | `:2.100`, `:2`, `:latest` | Moving aliases for the minor series, major series, and current verified bundle. Compose uses `:latest`. |
-| `:<version>-build-<ID>` | Unique build tag listed in the corresponding GitHub Release. |
 | `@sha256:…` | Immutable reference to the exact image. |
 
-For rollback, set `image` to the same unique build tag or digest for both `init` and `hub`. The GitHub Release includes the image digest and `bundle.lock.json`. The lock is also available at `/usr/local/share/opencodex/bundle.lock.json` inside the image. Published images include an SBOM and build provenance.
+There is one GitHub Release and Git tag per OpenCodex version, such as `v2.100.12`. The same release is refreshed when only clients or packaging change; there are no public build tags. The release includes the current `bundle.lock.json` and image digest. Its **Previous bundles** section records the earlier digests, bundle IDs, commits, and client versions. For rollback, set `image` in both `init` and `hub` to the same immutable `ghcr.io/satorivoid/opencodex@sha256:…` reference. The exact lock is available in that image at `/usr/local/share/opencodex/bundle.lock.json`. Published images include an SBOM and build provenance.
 
 ```bash
 gh attestation verify \
