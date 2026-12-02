@@ -82,8 +82,11 @@ class Registry:
             return result.stdout
         if missing_error is not None and result.stderr.decode(errors='replace').strip() == missing_error:
             return None
-        # Do not echo arbitrary subprocess output, headers, or environment into CI logs.
-        raise RuntimeError(f'{args[0]} {args[1]} failed (exit {result.returncode}): {args[-1]}')
+        # Preserve a machine-readable HTTP status without echoing arbitrary
+        # subprocess output, headers, or environment into CI logs.
+        status = re.search(rb'\(HTTP ([0-9]{3})\)\s*\Z', result.stderr)
+        suffix = f' (HTTP {status.group(1).decode()})' if status else ''
+        raise RuntimeError(f'{args[0]} {args[1]} failed (exit {result.returncode}): {args[-1]}{suffix}')
 
     def versions(self):
         payload = self.command('gh', 'api', '--paginate', '--slurp', VERSIONS + '?per_page=100')
