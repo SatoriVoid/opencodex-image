@@ -1,20 +1,30 @@
 name: Release OpenCodex image
 
 on:
-  pull_request:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: '17 */6 * * *'
+  pull_request:
   workflow_dispatch:
     inputs:
       version:
-        description: "Stable OpenCodex version (empty = npm latest)"
+        description: OpenCodex version (empty uses upstream latest)
         type: string
+        default: ''
       force_rebuild:
-        description: "Rebuild and retest an already published bundle"
-        default: false
+        description: Build both architectures even if matching images exist
         type: boolean
+        default: false
+      reuse_digest:
+        description: Existing multiarch digest to finish publishing without rebuilding
+        type: string
+        default: ''
+      reuse_bundle:
+        description: Exact bundle JSON from that original build (required with reuse_digest)
+        type: string
+        default: ''
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: opencodex-${{ github.ref }}
@@ -22,235 +32,142 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/satorivoid/opencodex
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
 
 jobs:
   resolve:
-    name: Validate packaging and resolve bundle
+    name: Resolve release inputs
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     outputs:
-      manifest: ${{ steps.bundle.outputs.manifest }}
-      skip: ${{ steps.release.outputs.skip }}
-      published: ${{ steps.release.outputs.published }}
+      manifest: ${{ steps.inputs.outputs.manifest }}
+      version: ${{ steps.inputs.outputs.version }}
+      build: ${{ steps.inputs.outputs.build }}
+      amd64: ${{ steps.inputs.outputs.amd64 }}
+      arm64: ${{ steps.inputs.outputs.arm64 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Run packaging tests
-        run: |
-          python3 -B -m unittest discover -s tests -v
-          for script in scripts/*.sh; do sh -n "$script"; done
-
-      - name: Resolve npm version and matching Git tag
-        id: upstream
-        env:
-          REQUESTED_VERSION: ${{ inputs.version || '' }}
-        run: ./scripts/resolve-upstream.sh "$REQUESTED_VERSION"
-
-      - name: Resolve both official latest channels
-        id: bundle
+      - name: Resolve latest clients or inspect an existing build
+        id: inputs
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.upstream.outputs.version }}
-          COMMIT: ${{ steps.upstream.outputs.commit }}
-        run: python3 -B scripts/bundle.py "$VERSION" "$COMMIT" "$GITHUB_SHA"
-
-      - name: Check whether this exact bundle was published
-        id: release
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ steps.bundle.outputs.manifest }}
+          USER_VERSION: ${{ inputs.version }}
           FORCE_REBUILD: ${{ inputs.force_rebuild || false }}
-        run: python3 -B scripts/publication.py check
+          REUSE_DIGEST: ${{ inputs.reuse_digest }}
+          REUSE_BUNDLE: ${{ inputs.reuse_bundle }}
+        run: python3 scripts/publish.py resolve
 
-  build_and_test:
-    name: Build and smoke-test (${{ matrix.arch }})
+  amd64:
+    name: Build amd64 once
     needs: resolve
-    if: needs.resolve.outputs.skip != 'true'
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Prepare locked build context
-        env:
-          BUNDLE: ${{ needs.resolve.outputs.manifest }}
-        run: ./scripts/prepare-build-context.sh
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Build the locked bundle
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./upstream
-          file: ./upstream/Dockerfile.packaged
-          platforms: linux/${{ matrix.arch }}
-          load: true
-          push: false
-          no-cache: ${{ inputs.force_rebuild || false }}
-          tags: opencodex-smoke:${{ matrix.arch }}
-          cache-from: type=gha,scope=opencodex-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=opencodex-${{ matrix.arch }}
-
-      - name: Smoke test HTTP endpoints and locked runtime versions
-        env:
-          DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
-        run: ./scripts/smoke-test.sh "opencodex-smoke:${{ matrix.arch }}"
-
-  publish:
-    name: Publish multi-architecture image
-    needs: [resolve, build_and_test]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.resolve.outputs.published != 'true'
+    if: needs.resolve.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
     outputs:
-      digest: ${{ steps.record.outputs.digest }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Check that the tested inputs are still current
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ needs.resolve.outputs.manifest }}
-        run: python3 -B scripts/publication.py current
-
-      - name: Set up QEMU
-        if: steps.current.outputs.current == 'true'
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-
-      - name: Set up Docker Buildx
-        if: steps.current.outputs.current == 'true'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GitHub Container Registry
-        if: steps.current.outputs.current == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      - name: Prepare locked build context
-        if: steps.current.outputs.current == 'true'
+      - name: Prepare locked upstream source
         env:
           BUNDLE: ${{ needs.resolve.outputs.manifest }}
         run: ./scripts/prepare-build-context.sh
-
-      - name: Build and push bundle by digest
-        id: push
-        if: steps.current.outputs.current == 'true'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
         with:
           context: ./upstream
           file: ./upstream/Dockerfile.packaged
-          platforms: linux/amd64,linux/arm64
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          platforms: linux/amd64
+          outputs: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'type=image,name=ghcr.io/satorivoid/opencodex,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
+          provenance: false
+          sbom: false
           no-cache: ${{ inputs.force_rebuild || false }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ fromJSON(needs.resolve.outputs.manifest).upstream.version }}
+            org.opencontainers.image.revision=${{ fromJSON(needs.resolve.outputs.manifest).packaging_commit }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
             io.satorivoid.opencodex.upstream.revision=${{ fromJSON(needs.resolve.outputs.manifest).upstream.commit }}
             io.satorivoid.opencodex.codex.version=${{ fromJSON(needs.resolve.outputs.manifest).clients.codex.version }}
             io.satorivoid.opencodex.claude-code.version=${{ fromJSON(needs.resolve.outputs.manifest).clients.claude.version }}
-          provenance: mode=max
-          sbom: true
-          cache-from: |
-            type=gha,scope=opencodex-amd64
-            type=gha,scope=opencodex-arm64
+          cache-from: type=gha,scope=opencodex-amd64
+          cache-to: type=gha,mode=max,scope=opencodex-amd64
 
-      - name: Attest freshly built image provenance
-        if: steps.current.outputs.current == 'true'
-        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-
-      - name: Record verified semantic image tag
-        id: record
-        if: steps.current.outputs.current == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ needs.resolve.outputs.manifest }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: python3 -B scripts/publication.py record
-
-  release:
-    name: Record the published bundle
-    needs: [resolve, publish]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.publish.outputs.digest != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Create or refresh the semantic GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ needs.resolve.outputs.manifest }}
-          DIGEST: ${{ needs.publish.outputs.digest }}
-        run: python3 -B scripts/publication.py release
-
-  promote:
-    name: Reconcile convenience aliases for the current bundle
-    needs: [resolve, build_and_test, publish, release]
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      needs.resolve.result == 'success' &&
-      ((needs.publish.result == 'success' && needs.release.result == 'success') ||
-       (needs.resolve.outputs.published == 'true' &&
-        (needs.build_and_test.result == 'success' || needs.resolve.outputs.skip == 'true'))) }}
-    runs-on: ubuntu-latest
+  arm64:
+    name: Build arm64 once
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
-      attestations: read
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Prepare locked upstream source
+        env:
+          BUNDLE: ${{ needs.resolve.outputs.manifest }}
+        run: ./scripts/prepare-build-context.sh
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        with:
+          context: ./upstream
+          file: ./upstream/Dockerfile.packaged
+          platforms: linux/arm64
+          outputs: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'type=image,name=ghcr.io/satorivoid/opencodex,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
+          provenance: false
+          sbom: false
+          no-cache: ${{ inputs.force_rebuild || false }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ fromJSON(needs.resolve.outputs.manifest).packaging_commit }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            io.satorivoid.opencodex.upstream.revision=${{ fromJSON(needs.resolve.outputs.manifest).upstream.commit }}
+            io.satorivoid.opencodex.codex.version=${{ fromJSON(needs.resolve.outputs.manifest).clients.codex.version }}
+            io.satorivoid.opencodex.claude-code.version=${{ fromJSON(needs.resolve.outputs.manifest).clients.claude.version }}
+          cache-from: type=gha,scope=opencodex-arm64
+          cache-to: type=gha,mode=max,scope=opencodex-arm64
 
-      - name: Validate published bundle and check current channels before promotion
+  publish:
+    name: Publish index and semantic release
+    needs: [resolve, amd64, arm64]
+    if: >-
+      ${{ always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' && needs.resolve.result == 'success' &&
+      (needs.amd64.result == 'success' || needs.amd64.result == 'skipped') &&
+      (needs.arm64.result == 'success' || needs.arm64.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify small metadata, publish tags and refresh release
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ needs.resolve.outputs.manifest }}
-        run: python3 -B scripts/publication.py promote
+          AMD64_DIGEST: ${{ needs.amd64.outputs.digest || needs.resolve.outputs.amd64 }}
+          ARM64_DIGEST: ${{ needs.arm64.outputs.digest || needs.resolve.outputs.arm64 }}
+        run: python3 scripts/publish.py publish

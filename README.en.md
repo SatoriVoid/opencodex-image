@@ -111,13 +111,8 @@ Keep the default loopback binding unless you intentionally deploy an authenticat
 | `:2.100`, `:2`, `:latest` | Moving aliases for the minor series, major series, and current verified bundle. Compose uses `:latest`. |
 | `@sha256:…` | Immutable reference to the exact image. |
 
-There is one GitHub Release and Git tag per OpenCodex version, such as `v2.100.12`. The same release is refreshed when only clients or packaging change; there are no public build tags. The release includes the current `bundle.lock.json` and image digest. Its **Previous bundles** section records the earlier digests, bundle IDs, commits, and client versions. For rollback, set `image` in both `init` and `hub` to the same immutable `ghcr.io/satorivoid/opencodex@sha256:…` reference. The exact lock is available in that image at `/usr/local/share/opencodex/bundle.lock.json`. Published images include an SBOM and build provenance.
+There is one GitHub Release and Git tag per OpenCodex version, such as `v2.100.12`. The same release is refreshed when only clients or packaging change; there are no public build tags. The release includes the current `bundle.lock.json` and image digest. Its **Previous bundles** section records the earlier digests, bundle IDs, commits, and client versions. For rollback, set `image` in both `init` and `hub` to the same immutable `ghcr.io/satorivoid/opencodex@sha256:…` reference. The exact lock is available in that image at `/usr/local/share/opencodex/bundle.lock.json`. Publication uses only the two architecture images and one multiarch index; extra SBOM and attestations are disabled.
 
-```bash
-gh attestation verify \
-  oci://ghcr.io/satorivoid/opencodex@sha256:<digest> \
-  -R SatoriVoid/opencodex-image
-```
 
 [Build and release workflow](docs/release.md)
 
